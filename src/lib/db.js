@@ -97,13 +97,74 @@ export async function loadAll() {
     supabase.from('movements').select('*').order('fecha', { ascending: false }),
     supabase.from('settings').select('*').maybeSingle(),
   ])
+  // Los recibos se cargan aparte: si la tabla aún no existe, el resto de la app sigue funcionando
+  const inv = await supabase.from('invoices').select('*').order('numero', { ascending: false })
   return {
     projects: check(p).map(fromProject),
     workers: check(w).map(fromWorker),
     movements: check(m).map(fromMovement),
     settings: { ...DEFAULT_SETTINGS, ...(check(s) ? { moneda: s.data.moneda, empresa: s.data.empresa } : {}) },
+    invoices: inv.error ? [] : inv.data.map(fromInvoice),
+    invoicesReady: !inv.error,
   }
 }
+
+/* ---------- Recibos (invoices) ---------- */
+const fromInvoice = (r) => ({
+  id: r.id,
+  numero: r.numero,
+  fecha: r.fecha,
+  empresa: r.empresa || '',
+  empresaDir: r.empresa_dir || '',
+  billTo: r.bill_to || '',
+  shipTo: r.ship_to || '',
+  poNumber: r.po_number || '',
+  terms: r.terms || '',
+  rep: r.rep || '',
+  ship: r.ship || '',
+  via: r.via || '',
+  fob: r.fob || '',
+  proyecto: r.proyecto || '',
+  items: Array.isArray(r.items) ? r.items : [],
+  total: Number(r.total) || 0,
+  projectId: r.project_id || '',
+  movementId: r.movement_id || '',
+})
+const toInvoice = (i) => ({
+  numero: Number(i.numero),
+  fecha: i.fecha,
+  empresa: i.empresa || '',
+  empresa_dir: i.empresaDir || '',
+  bill_to: i.billTo || '',
+  ship_to: i.shipTo || '',
+  po_number: i.poNumber || '',
+  terms: i.terms || '',
+  rep: i.rep || '',
+  ship: i.ship || '',
+  via: i.via || '',
+  fob: i.fob || '',
+  proyecto: i.proyecto || '',
+  items: i.items || [],
+  total: Number(i.total) || 0,
+  project_id: nn(i.projectId),
+  movement_id: nn(i.movementId),
+})
+
+export async function saveInvoice(inv) {
+  const row = toInvoice(inv)
+  const q = inv.id
+    ? supabase.from('invoices').update(row).eq('id', inv.id).select().single()
+    : supabase.from('invoices').insert(row).select().single()
+  const { data, error } = await q
+  if (error) {
+    if (/invoices_user_id_numero_key|duplicate key/i.test(error.message))
+      throw new Error(`Ya existe un recibo con el número ${inv.numero}.`)
+    throw new Error(traducir(error))
+  }
+  return fromInvoice(data)
+}
+
+export const deleteInvoice = (id) => remove('invoices', id)
 
 /* ---------- CRUD genérico ---------- */
 async function upsert(table, to, from, obj) {

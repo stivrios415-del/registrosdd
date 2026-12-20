@@ -7,20 +7,22 @@ import Workers from './pages/Workers'
 import Projects from './pages/Projects'
 import Finance from './pages/Finance'
 import Reports from './pages/Reports'
+import Invoices from './pages/Invoices'
 import Settings from './pages/Settings'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import * as db from './lib/db'
 
 const NAV = [
-  { id: 'resumen', label: 'Resumen', icon: 'home' },
-  { id: 'trabajadores', label: 'Trabajadores', icon: 'users' },
+  { id: 'resumen', label: 'Resumen', short: 'Inicio', icon: 'home' },
+  { id: 'trabajadores', label: 'Trabajadores', short: 'Equipo', icon: 'users' },
   { id: 'obras', label: 'Construcciones', short: 'Obras', icon: 'building' },
   { id: 'finanzas', label: 'Finanzas', icon: 'chart' },
+  { id: 'recibos', label: 'Recibos', icon: 'receipt' },
   { id: 'reportes', label: 'Reportes PDF', short: 'Reportes', icon: 'file' },
   { id: 'ajustes', label: 'Ajustes', icon: 'settings', desktopOnly: true },
 ]
 
-const EMPTY = { workers: [], projects: [], movements: [], settings: { moneda: 'USD', empresa: 'Danilo Construcciones' } }
+const EMPTY = { workers: [], projects: [], movements: [], invoices: [], invoicesReady: true, settings: { moneda: 'USD', empresa: 'Danilo Construcciones' } }
 
 export default function App() {
   const [session, setSession] = useState(undefined) // undefined = comprobando
@@ -136,6 +138,44 @@ export default function App() {
           await db.deleteMovement(id)
           setData((d) => ({ ...d, movements: d.movements.filter((m) => m.id !== id) }))
         }, 'Movimiento eliminado'),
+      /** Guarda un recibo. Si `registrar` es true, crea/actualiza su ingreso en Finanzas. Devuelve el recibo guardado. */
+      saveInvoice: (inv, { registrar }) =>
+        run(async () => {
+          let movementId = inv.movementId || ''
+          const firstLine = (inv.billTo || '').split('\n')[0].trim()
+          if (registrar && inv.total > 0) {
+            const mov = await db.saveMovement({
+              id: movementId || undefined,
+              tipo: 'ingreso',
+              monto: inv.total,
+              concepto: `Invoice #${inv.numero}${firstLine ? ` · ${firstLine}` : ''}`,
+              categoria: 'Pago de cliente',
+              projectId: inv.projectId,
+              fecha: inv.fecha,
+              notas: 'Generado desde Recibos',
+            })
+            movementId = mov.id
+            setData((d) => ({ ...d, movements: replace(d.movements, mov) }))
+          } else if (movementId) {
+            await db.deleteMovement(movementId)
+            const gone = movementId
+            movementId = ''
+            setData((d) => ({ ...d, movements: d.movements.filter((m) => m.id !== gone) }))
+          }
+          const saved = await db.saveInvoice({ ...inv, movementId })
+          setData((d) => ({ ...d, invoices: replace(d.invoices, saved).sort((a, b) => b.numero - a.numero) }))
+          return saved
+        }, 'Recibo guardado'),
+      deleteInvoice: (inv) =>
+        run(async () => {
+          await db.deleteInvoice(inv.id)
+          if (inv.movementId) await db.deleteMovement(inv.movementId)
+          setData((d) => ({
+            ...d,
+            invoices: d.invoices.filter((x) => x.id !== inv.id),
+            movements: d.movements.filter((m) => m.id !== inv.movementId),
+          }))
+        }, 'Recibo eliminado'),
       saveSettings: (settings) =>
         run(async () => {
           await db.saveSettings(settings)
@@ -235,6 +275,7 @@ export default function App() {
             {route.id === 'trabajadores' && <Workers {...props} />}
             {route.id === 'obras' && <Projects {...props} />}
             {route.id === 'finanzas' && <Finance {...props} />}
+            {route.id === 'recibos' && <Invoices {...props} />}
             {route.id === 'reportes' && <Reports {...props} />}
             {route.id === 'ajustes' && <Settings {...props} onLogout={logout} />}
           </>
